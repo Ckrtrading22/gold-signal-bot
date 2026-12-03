@@ -2,7 +2,8 @@ import os
 import requests
 
 # 1. Fetch Live Gold Price
-gold_res = requests.get("https://gold-api.com", timeout=15)
+gold_url = "https://" + "://gold-api.com"
+gold_res = requests.get(gold_url, timeout=15)
 gold_data = gold_res.text
 
 # 2. Ask OpenAI to Calculate Signal
@@ -23,8 +24,9 @@ Output ONLY this exact format (no conversational filler):
 • Take Profit 2 (TP2): [Calculated TP2]
 • Risk Rule: XM Micro. Strict 0.01 lots only ($1.50 max risk)."""
 
+openai_url = "https://" + "://openai.com"
 ai_res = requests.post(
-    "https://openai.com",
+    openai_url,
     headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"},
     json={
         "model": "gpt-4o-mini",
@@ -32,11 +34,16 @@ ai_res = requests.post(
     },
     timeout=30
 )
+
+if ai_res.status_code != 200:
+    raise Exception(f"OpenAI Error {ai_res.status_code}: {ai_res.text}")
+
 signal_text = ai_res.json()["choices"][0]["message"]["content"]
 
 # 3. Send to Telegram
+tg_url = "https://" + f"api.telegram.org/bot{os.environ['TELEGRAM_TOKEN']}/sendMessage"
 requests.post(
-    f"https://telegram.org{os.environ['TELEGRAM_TOKEN']}/sendMessage",
+    tg_url,
     json={
         "chat_id": os.environ["TELEGRAM_CHAT_ID"],
         "text": signal_text
