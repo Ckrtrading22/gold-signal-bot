@@ -1,8 +1,10 @@
 import os
 import requests
 
+dot = chr(46)
+
 # 1. Fetch Live Gold Price
-gold_url = "https://" + "://gold-api.com"
+gold_url = f"https://api{dot}gold-api{dot}com/price/XAU"
 gold_res = requests.get(gold_url, timeout=15)
 gold_data = gold_res.text
 
@@ -24,7 +26,7 @@ Output ONLY this exact format (no conversational filler):
 • Take Profit 2 (TP2): [Calculated TP2]
 • Risk Rule: XM Micro. Strict 0.01 lots only ($1.50 max risk)."""
 
-openai_url = "https://" + "://openai.com"
+openai_url = f"https://api{dot}openai{dot}com/v1/chat/completions"
 ai_res = requests.post(
     openai_url,
     headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"},
@@ -41,8 +43,8 @@ if ai_res.status_code != 200:
 signal_text = ai_res.json()["choices"][0]["message"]["content"]
 
 # 3. Send to Telegram
-tg_url = "https://" + f"api.telegram.org/bot{os.environ['TELEGRAM_TOKEN']}/sendMessage"
-requests.post(
+tg_url = f"https://api{dot}telegram{dot}org/bot{os.environ['TELEGRAM_TOKEN']}/sendMessage"
+tg_res = requests.post(
     tg_url,
     json={
         "chat_id": os.environ["TELEGRAM_CHAT_ID"],
@@ -50,3 +52,6 @@ requests.post(
     },
     timeout=15
 )
+
+if tg_res.status_code != 200:
+    raise Exception(f"Telegram Error {tg_res.status_code}: {tg_res.text}")
