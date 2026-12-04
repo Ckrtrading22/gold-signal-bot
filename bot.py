@@ -5,33 +5,44 @@ import requests
 
 dot = chr(46)
 
-def get_candles(interval, range_str):
+# 1. Fetch Live Spot Gold Price First
+gold_url = f"https://api{dot}gold-api{dot}com/price/XAU"
+live_price = round(float(requests.get(gold_url, timeout=15).json()["price"]), 2)
+
+def get_normalized_candles(interval, range_str, spot_price):
     url = f"https://query1{dot}finance{dot}yahoo{dot}com/v8/finance/chart/GC=F?interval={interval}&range={range_str}"
     headers = {"User-Agent": "Mozilla/5.0"}
     res = requests.get(url, headers=headers, timeout=15).json()
     result = res["chart"]["result"][0]
     timestamps = result["timestamp"]
     quote = result["indicators"]["quote"][0]
-    candles = []
+    raw_candles = []
     for i in range(len(timestamps)):
         if quote["close"][i] is not None:
-            candles.append({
-                "o": round(quote["open"][i], 2),
-                "h": round(quote["high"][i], 2),
-                "l": round(quote["low"][i], 2),
-                "c": round(quote["close"][i], 2)
+            raw_candles.append({
+                "o": float(quote["open"][i]),
+                "h": float(quote["high"][i]),
+                "l": float(quote["low"][i]),
+                "c": float(quote["close"][i])
             })
-    return candles[-20:]  # Last 20 candles
+    # Calculate offset between Gold Futures (GC=F) and Spot Gold (XAU/USD)
+    offset = spot_price - raw_candles[-1]["c"]
+    normalized = []
+    for c in raw_candles[-20:]:
+        normalized.append({
+            "o": round(c["o"] + offset, 2),
+            "h": round(c["h"] + offset, 2),
+            "l": round(c["l"] + offset, 2),
+            "c": round(c["c"] + offset, 2)
+        })
+    return normalized
 
-# 1. Fetch Live Spot Gold Price & Multi-Timeframe Candles (4H, 1H, M15)
-gold_url = f"https://api{dot}gold-api{dot}com/price/XAU"
-live_price = round(float(requests.get(gold_url, timeout=15).json()["price"]), 2)
+# 2. Fetch Normalized Multi-Timeframe Candles (Matched to Exact Spot Gold Price)
+candles_4h = get_normalized_candles("1h", "10d", live_price)   # HTF 4H/Daily swing SNR & trend
+candles_1h = get_normalized_candles("1h", "3d", live_price)    # Recent 1H structure, BOS, OB & Liquidity
+candles_15m = get_normalized_candles("15m", "1d", live_price)  # M15 entry & rejection setup
 
-candles_4h = get_candles("1h", "10d")   # 1H candles over 10 days for HTF 4H/Daily swing SNR & trend
-candles_1h = get_candles("1h", "3d")    # Recent 1H structure, BOS, Order Blocks & Liquidity
-candles_15m = get_candles("15m", "1d")  # M15 entry & rejection setup
-
-# 2. Fetch Today's High-Impact USD Forex News (e.g., NFP, CPI, FOMC)
+# 3. Fetch Today's High-Impact USD Forex News (e.g., NFP, CPI, FOMC)
 today_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
 news_list = []
 try:
@@ -45,7 +56,7 @@ except Exception:
 
 news_summary = ", ".join(news_list) if news_list else "No High-Impact USD news today"
 
-# 3. Ask OpenAI to Perform Top-Down 4H -> 1H -> M15 + SNR + Trendline + News Analysis
+# 4. Ask OpenAI to Perform Top-Down 4H -> 1H -> M15 + SNR + Trendline + News Analysis
 prompt = f"""You are a professional XAU/USD (Spot Gold) analyst for an XM Standard account ($30 capital, 0.01 lots ONLY, max $1.50 risk).
 Live Spot Price: {live_price}
 Today's High-Impact USD News (UTC): {news_summary}
@@ -55,7 +66,7 @@ Recent 1H Candles (Structure, BOS/CHoCH, Liquidity, OB): {json.dumps(candles_1h)
 Recent M15 Candles (Entry Zone, Engulfing/Rejection): {json.dumps(candles_15m)}
 
 Follow this EXACT 4-Step Top-Down Framework (using M15 for entry, NOT M5):
-1. 4H HTF Direction & Map: Identify overall Trendline direction, major Support & Resistance (SNR) zones, and swing highs/lows.
+1. 4H HTF Direction & Map: Identify overall Trendline direction, major Support & Resistance (SNR) zones, and exact Spot swing highs/lows.
 2. 1H Confirmation: Identify structure (BOS/CHoCH), liquidity pools, and refined Order Block / SNR zone aligned with 4H bias.
 3. M15 Entry Setup: Check if price is rejecting an SNR/Trendline/OB zone on M15. If 4H, 1H, and M15 conflict or price is in the middle of nowhere, output NO SETUP.
 4. High-Impact News Rule: If High-Impact USD news (like NFP, CPI, FOMC) is scheduled today, warn about extreme volatility/slippage and advise waiting until 15-30 mins after release if near news time.
@@ -87,7 +98,7 @@ if ai_res.status_code != 200:
 
 analysis = json.loads(ai_res.json()["choices"][0]["message"]["content"])
 
-# 4. Format Message (Sends every 15 mins all day long, whether SIGNAL or NO SETUP)
+# 5. Format Message (Sends every 15 mins all day long, whether SIGNAL or NO SETUP)
 if analysis["status"] == "SIGNAL" and analysis["direction"] in ["BUY", "SELL"]:
     direction = analysis["direction"]
     if direction == "BUY":
@@ -124,7 +135,7 @@ else:
         f"⚠️ *Rule:* No aligned 4H->1H->M15 setup. Wait for ongoing M15 candle close at key SNR/Trendline."
     )
 
-# 5. Send to Telegram
+# 6. Send to Telegram
 tg_url = f"https://api{dot}telegram{dot}org/bot{os.environ['TELEGRAM_TOKEN']}/sendMessage"
 tg_res = requests.post(
     tg_url,
